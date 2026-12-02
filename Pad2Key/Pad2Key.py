@@ -17,7 +17,7 @@
    * | enter            | LT                              | techniques                       |
    * | left mouse clic  | d-pad up                        | menu select                      |
    * | echap            | d-pad down                      | menu back                        |
-   * | N                | d-pad right                     | menu choise                      |
+   * | N                | d-pad right                     | menu choice                      |
    
 * player 2 :
 
