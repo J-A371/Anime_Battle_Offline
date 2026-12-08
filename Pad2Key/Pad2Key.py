@@ -34,67 +34,127 @@
 
 import json
 import os
+from pathlib import Path
+
+DOSSIER = Path(__file__).resolve().parent
 os.environ["SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS"] = "1"
+if (DOSSIER / "gamecontrollerdb.txt").exists():
+    os.environ["SDL_GAMECONTROLLERCONFIG_FILE"] = str(DOSSIER / "gamecontrollerdb.txt")
 
 import pygame
+from pygame._sdl2 import controller
 from pynput.keyboard import Controller as Clavier, Key
 from pynput.mouse import Button, Controller as Souris
 
-SEUIL = 0.5 #joystic sensibility
-ZONE_MORTE = 0.15 #joystic deadzone
+SEUIL = 0.5 #joystic sensivity
+ZONE_MORTE = 0.15 # joystic deadzone
 VITESSE = 8 #joystic speed
 CLICS = {"clic_gauche": Button.left, "clic_droit": Button.right, "clic_milieu": Button.middle}
 
-conv = lambda p: int(p) if p.lstrip("-").isdigit() else p
-with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "mapping.json")) as f:
-    MAPPING = {tuple(conv(p) for p in k.split(":")): v
-               for k, v in json.load(f).items() if not k.startswith("_")}
+BOUTONS = {
+    pygame.CONTROLLER_BUTTON_A: "A", pygame.CONTROLLER_BUTTON_B: "B",
+    pygame.CONTROLLER_BUTTON_X: "X", pygame.CONTROLLER_BUTTON_Y: "Y",
+    pygame.CONTROLLER_BUTTON_LEFTSHOULDER: "LB", pygame.CONTROLLER_BUTTON_RIGHTSHOULDER: "RB",
+    pygame.CONTROLLER_BUTTON_BACK: "BACK", pygame.CONTROLLER_BUTTON_START: "START",
+    pygame.CONTROLLER_BUTTON_GUIDE: "GUIDE",
+    pygame.CONTROLLER_BUTTON_LEFTSTICK: "L3", pygame.CONTROLLER_BUTTON_RIGHTSTICK: "R3",
+    pygame.CONTROLLER_BUTTON_DPAD_UP: "CROIX_HAUT", pygame.CONTROLLER_BUTTON_DPAD_DOWN: "CROIX_BAS",
+    pygame.CONTROLLER_BUTTON_DPAD_LEFT: "CROIX_GAUCHE", pygame.CONTROLLER_BUTTON_DPAD_RIGHT: "CROIX_DROITE",
+}
+AXES = {
+    pygame.CONTROLLER_AXIS_LEFTX: ("STICK_G_GAUCHE", "STICK_G_DROITE"),
+    pygame.CONTROLLER_AXIS_LEFTY: ("STICK_G_HAUT", "STICK_G_BAS"),
+    pygame.CONTROLLER_AXIS_RIGHTX: ("STICK_D_GAUCHE", "STICK_D_DROITE"),
+    pygame.CONTROLLER_AXIS_RIGHTY: ("STICK_D_HAUT", "STICK_D_BAS"),
+}
+GACHETTES = {pygame.CONTROLLER_AXIS_TRIGGERLEFT: "LT", pygame.CONTROLLER_AXIS_TRIGGERRIGHT: "RT"}
+
+MAPPING = {}
+with open(DOSSIER / "mapping.json", encoding="utf-8") as f:
+    for cle, valeur in json.load(f).items():
+        if not cle.startswith("_"):
+            n, nom = cle.split(":")
+            MAPPING[(int(n), nom.upper())] = valeur
 
 clavier, souris = Clavier(), Souris()
 actifs = set()
-mouv = {"souris_x": 0.0, "souris_y": 0.0}
+mouv = {}
+slots = {}
+pads = {}
 
 
-def maj(entree, on):
-    cible = MAPPING.get(entree)
-    if not cible or (entree in actifs) == on:
+def maj(n, nom, on):
+    cible = MAPPING.get((n, nom))
+    if not cible or ((n, nom) in actifs) == on:
         return
-    (actifs.add if on else actifs.discard)(entree)
+    (actifs.add if on else actifs.discard)((n, nom))
     if cible in CLICS:
         (souris.press if on else souris.release)(CLICS[cible])
     else:
         (clavier.press if on else clavier.release)(getattr(Key, cible, cible))
 
 
+def ouvrir(i):
+    if not controller.is_controller(i):
+        print(f"Périphérique {i} non reconnu comme manette (voir gamecontrollerdb.txt).")
+        return
+    c = controller.Controller(i)
+    iid = c.as_joystick().get_instance_id()
+    libres = [s for s in (0, 1) if s not in slots.values()]
+    if iid in slots or not libres:
+        return
+    slots[iid], pads[iid] = libres[0], c
+    print(f"Manette {libres[0] + 1} : {controller.name_forindex(i)}")
+
+
+def retirer(iid):
+    n = slots.pop(iid, None)
+    pads.pop(iid, None)
+    if n is None:
+        return
+    for m, nom in [x for x in actifs if x[0] == n]:
+        maj(m, nom, False)
+    for k in [k for k in mouv if k[0] == n]:
+        del mouv[k]
+
+
 pygame.init()
-pads = [pygame.joystick.Joystick(i) for i in range(min(2, pygame.joystick.get_count()))]
-ids = {p.get_instance_id(): i for i, p in enumerate(pads)}
-print(f"{len(pads)} manette(s) détectée(s). Ctrl+C pour quitter.")
+controller.init()
+for i in range(controller.get_count()):
+    ouvrir(i)
+print("Ctrl+C pour quitter.")
 
 try:
     while True:
         for e in pygame.event.get():
-            n = ids.get(getattr(e, "instance_id", None))
+            t = e.type
+            if t == pygame.CONTROLLERDEVICEADDED:
+                ouvrir(e.device_index)
+            elif t == pygame.CONTROLLERDEVICEREMOVED:
+                retirer(e.instance_id)
+            n = slots.get(getattr(e, "instance_id", None))
             if n is None:
                 continue
-            if e.type in (pygame.JOYBUTTONDOWN, pygame.JOYBUTTONUP):
-                maj((n, "btn", e.button), e.type == pygame.JOYBUTTONDOWN)
-            elif e.type == pygame.JOYAXISMOTION:
-                maj((n, "axis", e.axis, -1), e.value < -SEUIL)
-                maj((n, "axis", e.axis, 1), e.value > SEUIL)
-                axe = MAPPING.get((n, "axis", e.axis))
-                if axe in mouv:
-                    mouv[axe] = e.value if abs(e.value) > ZONE_MORTE else 0.0
-            elif e.type == pygame.JOYHATMOTION:
-                x, y = e.value
-                maj((n, "hat", e.hat, "left"), x < 0)
-                maj((n, "hat", e.hat, "right"), x > 0)
-                maj((n, "hat", e.hat, "up"), y > 0)
-                maj((n, "hat", e.hat, "down"), y < 0)
-        dx, dy = round(mouv["souris_x"] * VITESSE), round(mouv["souris_y"] * VITESSE)
+            if t in (pygame.CONTROLLERBUTTONDOWN, pygame.CONTROLLERBUTTONUP):
+                nom = BOUTONS.get(e.button)
+                if nom:
+                    maj(n, nom, t == pygame.CONTROLLERBUTTONDOWN)
+            elif t == pygame.CONTROLLERAXISMOTION:
+                v = e.value / 32768 if isinstance(e.value, int) else e.value
+                if e.axis in AXES:
+                    moins, plus = AXES[e.axis]
+                    maj(n, moins, v < -SEUIL)
+                    maj(n, plus, v > SEUIL)
+                    stick = "STICK_G" if e.axis < 2 else "STICK_D"
+                    if MAPPING.get((n, stick)) == "souris":
+                        mouv[(n, e.axis)] = v if abs(v) > ZONE_MORTE else 0.0
+                elif e.axis in GACHETTES:
+                    maj(n, GACHETTES[e.axis], v > SEUIL)
+        dx = round(sum(v for (_, a), v in mouv.items() if a % 2 == 0) * VITESSE)
+        dy = round(sum(v for (_, a), v in mouv.items() if a % 2 == 1) * VITESSE)
         if dx or dy:
             souris.move(dx, dy)
         pygame.time.wait(10)
 except KeyboardInterrupt:
-    for entree in list(actifs):
-        maj(entree, False)
+    for n, nom in list(actifs):
+        maj(n, nom, False)
