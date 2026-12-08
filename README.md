@@ -36,5 +36,3 @@ L’installation se fait ensuite par un clonage récursif du projet. Ensuite, à
 
 - Non-testé. 
 
-3 
-
