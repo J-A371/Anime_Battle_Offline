@@ -40,6 +40,10 @@ import pygame
 from pynput.keyboard import Controller as Clavier, Key
 from pynput.mouse import Button, Controller as Souris
 
+from pynput.keyboard import Controller as Clavier, Key, KeyCode
+
+NUMPAD = {f"num{i}": KeyCode.from_vk(0x60 + i) for i in range(10)}  # VK_NUMPAD0..9
+
 SEUIL = 0.5 #joystic sensibility
 ZONE_MORTE = 0.15 #joystic deadzone
 VITESSE = 8 #joystic speed
@@ -63,7 +67,8 @@ def maj(entree, on):
     if cible in CLICS:
         (souris.press if on else souris.release)(CLICS[cible])
     else:
-        (clavier.press if on else clavier.release)(getattr(Key, cible, cible))
+        touche = NUMPAD.get(cible) or getattr(Key, cible, cible)
+        (clavier.press if on else clavier.release)(touche)
 
 
 pygame.init()
